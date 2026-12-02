@@ -1,0 +1,8 @@
+.build/
+dist/
+models/*.bin
+models/whisper-download.*
+*.log
+.env
+.env.*
+.DS_Store
