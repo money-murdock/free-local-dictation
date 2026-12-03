@@ -4,9 +4,11 @@
 
 Personal Dictation is a small, open-source Mac menu bar app from MurdockOps. It combines local Whisper speech recognition with local Ollama text cleanup: remove filler words and false starts, fix punctuation, and keep your natural tone.
 
-Built with Codex and tested on an M4 Pro Mac with 24 GB RAM. The author confirmed the workflow in the ChatGPT/Codex desktop app and a Codex session hosted in VS Code. Terminal and iTerm paste routes have automated policy coverage but still need broader real-world testing.
+Built with Codex and tested on an M4 Pro Mac with 24 GB RAM. The author confirmed version 0.1.9 in Hermes, the ChatGPT desktop app and a Codex session hosted in VS Code. Terminal and iTerm paste routes have automated policy coverage but still need broader real-world testing.
 
 This is an independent, early-stage alternative inspired by the dictation workflow of tools such as Wispr Flow. It is not affiliated with Wispr Flow and does not reproduce every feature.
+
+**Latest source: 0.1.9.** See [release notes](CHANGELOG.md). Existing users should follow the update steps below.
 
 ## What “free” means
 
@@ -37,7 +39,7 @@ bash scripts/install.sh
 
 `setup.sh` checks prerequisites, installs whisper.cpp if missing, downloads only missing models, verifies the speech model's SHA-256, and builds the app. If Ollama is closed, it opens the installed Mac app. Downloads can take time.
 
-`install.sh` copies the built app into `~/Applications/Personal Dictation.app` and opens it. If an older copy is running, quit it from its waveform menu first.
+`install.sh` copies the built app into `~/Applications/Personal Dictation.app` and opens it. If an older copy is running, quit it from its waveform menu first. When the executable changes, the installer resets this app’s stale Accessibility grant; enable the new build in System Settings afterward.
 
 In Personal Dictation:
 
@@ -48,6 +50,27 @@ In Personal Dictation:
 5. Review the text before pressing Enter or sending it.
 
 You can close both app windows with the red close button and leave their menu bar processes running. Choosing **Quit** stops them.
+
+## Start automatically after login
+
+After installation, run:
+
+```sh
+bash scripts/enable-startup.sh
+```
+
+This configures per-user LaunchAgents for Personal Dictation and the Ollama Mac app. Dictation starts quietly at login and restarts after abnormal exits. Deliberate Quit is respected. If dictation is already running, its crash supervision takes over at the next login without starting a duplicate instance. The Ollama entry starts the app at login; it does not supervise later Ollama failures. A frozen process is not the same as a crash.
+
+The Fn monitor checks for disabled/invalid event taps every two seconds and resets after wake. A stopped microphone cancels the current recording. Physical sleep/wake and device handoff still need broader testing; no app can promise every custom text widget will accept paste.
+
+To remove startup, unload each job and delete its named file from `~/Library/LaunchAgents`:
+
+```sh
+launchctl bootout "gui/$(id -u)/com.murdockops.personaldictation"
+launchctl bootout "gui/$(id -u)/com.murdockops.personaldictation.ollama"
+```
+
+The files are `com.murdockops.personaldictation.plist` and `com.murdockops.personaldictation.ollama.plist`. Unloading the dictation job stops the managed app.
 
 ## Codex and terminal sessions
 
@@ -62,14 +85,24 @@ The app does not inspect the foreground terminal program: the same behavior can 
 - Speech recognition and text cleanup run locally. Cleanup requests go to `http://127.0.0.1:11434` using the named local Ollama model.
 - The app contains no analytics or remote inference endpoint. Dependency/model downloads still use the internet; third-party apps have their own settings and behavior.
 - Temporary recordings and intermediate speech-recognition files are deleted after normal processing or cancellation. The last transcript remains in app memory until cleared or quit. An abnormal crash can interrupt cleanup.
-- For normal text fields, insertion first tries Accessibility edits and then Unicode typing. Some editors require manual **Copy Last Text**.
-- ChatGPT/Codex desktop, Terminal, iTerm and VS Code can use an app-targeted Cmd+V fallback. This intentionally leaves the latest dictation on your clipboard. Clipboard-history tools may retain it.
+- Accessibility identifies and checks normal editable fields; delivery uses standard paste so editor input handlers run. Some editors may still require manual **Copy Last Text**.
+- Editable text fields use app-targeted Cmd+V, including Hermes and ChatGPT. Direct Accessibility writes are avoided because editors may report success without updating their content. When a field is accessible, secure-field, editability, focus and selection checks still apply. Terminal, iTerm and VS Code use application targets because their Accessibility text may represent scrollback. This intentionally leaves the latest dictation on your clipboard. Clipboard-history tools may retain it.
 - Where an app exposes no editable field, the fallback can verify app/activity state but cannot inspect that field. Focus the intended input before dictating.
 - **Esc** cancels. Recordings under 0.35 seconds or without sustained signal are ignored. The recording limit is three minutes per hold.
 - Cleanup can make mistakes. Content-retention checks reject heavily changed responses, but do not guarantee semantic accuracy. If cleanup fails, the original transcript is available for manual copy.
 - Local diagnostics record the last insertion stage, target bundle ID, role/flags and error codes in `~/Library/Application Support/Personal Dictation/insertion.json`. They exclude dictation, field values, selections and window titles. Use **Copy Insertion Details** for troubleshooting.
 
 ## Updating and permissions
+
+Quit Personal Dictation from its waveform menu, then run from your checkout:
+
+```sh
+git pull --ff-only
+bash scripts/setup.sh
+bash scripts/install.sh
+```
+
+Re-enable Accessibility for the rebuilt app before testing Fn. Microphone permission may also need approval. The settings switch can appear enabled while macOS is rejecting an older executable signature.
 
 This app is ad-hoc signed for personal use. It is not notarized. No paid Apple developer account is needed to build it, but replacing its executable can invalidate its previous macOS permissions.
 
@@ -93,7 +126,7 @@ swift run --scratch-path .build PolicyChecks
 python3 scripts/smoke.py
 ```
 
-The standalone Swift runner works with command-line tools; full Xcode/XCTest is not required. The current suite includes 27 core behavior checks. Smoke checks require local models and use generated speech to test real transcription, cleanup, silence, isolated clicks, and conservative rejection of instruction-like dictation.
+The standalone Swift runner works with command-line tools; full Xcode/XCTest is not required. The current suite includes 29 core behavior checks. Smoke checks require local models and use generated speech to test real transcription, cleanup, silence, isolated clicks, and conservative rejection of instruction-like dictation.
 
 The app bundle is written to `dist/Personal Dictation.app`. Models, generated apps, logs, credentials and build caches are not included in this repository.
 

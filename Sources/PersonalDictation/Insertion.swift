@@ -29,14 +29,14 @@ struct InsertionTarget {
             if recordDiagnostics { InsertionDiagnostics.capture(error: nil, stage: "no_external_target_or_permission") }
             return nil
         }
-        // Terminal Accessibility text is usually scrollback rather than the CLI's input.
-        // Use the same app-targeted paste for every window/tab, independent of session or cwd.
-        if ApplicationPastePolicy.prefersApplicationPaste(bundle: app.bundleIdentifier) {
+        // Terminal AX text can be scrollback. Chat editors still capture their field
+        // when available for secure-field, focus and selection checks, but deliver by paste.
+        if ApplicationPastePolicy.usesTerminalInput(bundle: app.bundleIdentifier) {
             guard !IsSecureEventInputEnabled() else {
-                if recordDiagnostics { InsertionDiagnostics.capture(error: nil, stage: "secure_terminal_input_excluded") }
+                if recordDiagnostics { InsertionDiagnostics.capture(error: nil, stage: "secure_application_input_excluded") }
                 return nil
             }
-            if recordDiagnostics { InsertionDiagnostics.capture(error: nil, stage: "terminal_application_target") }
+            if recordDiagnostics { InsertionDiagnostics.capture(error: nil, stage: "application_paste_target") }
             return InsertionTarget(pid: app.processIdentifier, name: app.localizedName ?? "Terminal", element: nil,
                                    selection: nil, focusEpoch: currentFocusEpoch, bundleIdentifier: app.bundleIdentifier)
         }
@@ -87,10 +87,12 @@ struct InsertionTarget {
         guard AXIsProcessTrusted(), InsertionPolicy.canInsert(targetPID: target.pid,
             currentPID: NSWorkspace.shared.frontmostApplication?.processIdentifier, session: session,
             activeSession: activeSession) else { return .destinationChanged }
-        if target.element == nil { return sendApplicationPaste(text, target: target) }
+        if target.element == nil {
+            return sendApplicationPaste(text, target: target)
+        }
         return TextInsertion.insert(text, into: MacTextDestination(target: target))
     }
-    private static func sendApplicationPaste(_ text: String, target: InsertionTarget) -> TextInsertionResult {
+    fileprivate static func sendApplicationPaste(_ text: String, target: InsertionTarget) -> TextInsertionResult {
         guard !IsSecureEventInputEnabled(), target.stillFocused(),
               let down = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: false) else { return .destinationChanged }
@@ -134,36 +136,7 @@ private struct MacTextDestination: TextInsertionDestination {
         MainActor.assumeIsolated { InsertionDiagnostics.field(role: role, enabled: enabled, editable: editable, readOnly: readOnly) }
         return Editability.permitsTyping(role: role, enabled: enabled, editable: editable, readOnly: readOnly)
     }
-    var supportsDirectWrite: Bool {
-        guard let element = target.element else { return false }
-        var settable = DarwinBoolean(false)
-        let supported = AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable) == .success && settable.boolValue
-        MainActor.assumeIsolated { InsertionDiagnostics.directWritable(supported) }
-        return supported
-    }
-    func writeDirect(_ text: String) -> Bool {
-        guard let element = target.element else { return false }
-        let error = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString)
-        MainActor.assumeIsolated { InsertionDiagnostics.directResult(error) }
-        return error == .success
-    }
-    func typeUnicode(_ text: String) -> Bool {
-        MainActor.assumeIsolated { InsertionDiagnostics.typing() }
-        // Deliver to the captured PID, never whichever application becomes frontmost.
-        // No clipboard writes, paste shortcut, Return key or activation of another app.
-        for units in UnicodeTyping.chunks(text) {
-            guard isCurrent(checkSelection: false),
-                  let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
-                  let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else { return false }
-            down.flags = []
-            up.flags = []
-            units.withUnsafeBufferPointer { buffer in
-                down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress!)
-                up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress!)
-            }
-            down.postToPid(target.pid)
-            up.postToPid(target.pid)
-        }
-        return true
+    func pasteText(_ text: String) -> TextInsertionResult {
+        MainActor.assumeIsolated { Inserter.sendApplicationPaste(text, target: target) }
     }
 }

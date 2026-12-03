@@ -5,7 +5,8 @@ import DictationCore
 /// Fixed metadata fields only. Never pass field values, dictation, selections or window titles here.
 @MainActor enum InsertionDiagnostics {
     struct Report: Codable {
-        var version = "0.1.6"
+        var version = "0.1.9"
+        var attemptedAt = Date()
         var targetBundle: String?
         var stage = "recording_started"
         var captureError: Int32?

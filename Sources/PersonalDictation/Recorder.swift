@@ -13,6 +13,7 @@ struct Recording {
     private var meter: Timer?
     private var peakDB: Float = -160
     private var url: URL?
+    var isRecording: Bool { recorder?.isRecording == true }
     func start() throws {
         cancel()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("personal-dictation-\(UUID().uuidString)")

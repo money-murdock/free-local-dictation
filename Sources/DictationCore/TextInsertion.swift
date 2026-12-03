@@ -1,7 +1,6 @@
 import Foundation
 
 public enum TextInsertionResult: Equatable {
-    case inserted
     case pasteSent
     case destinationChanged
     case unsupported
@@ -11,21 +10,17 @@ public enum TextInsertionResult: Equatable {
 public protocol TextInsertionDestination {
     func isCurrent(checkSelection: Bool) -> Bool
     var isEditable: Bool { get }
-    var supportsDirectWrite: Bool { get }
-    func writeDirect(_ text: String) -> Bool
-    func typeUnicode(_ text: String) -> Bool
+    func pasteText(_ text: String) -> TextInsertionResult
 }
 
 public enum TextInsertion {
     public static func insert(_ text: String, into destination: TextInsertionDestination) -> TextInsertionResult {
         guard destination.isCurrent(checkSelection: true) else { return .destinationChanged }
         guard destination.isEditable else { return .unsupported }
-        let direct = destination.supportsDirectWrite
+        guard !text.isEmpty else { return .failed }
         guard destination.isCurrent(checkSelection: true) else { return .destinationChanged }
-        if direct { return destination.writeDirect(text) ? .inserted : .failed }
-        // Control characters may act as shortcuts or submit a chat message when typed.
-        guard text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil else { return .unsupported }
-        return destination.typeUnicode(text) ? .inserted : .failed
+        // Normal paste reaches editor input handlers; AX setters can silently do nothing.
+        return destination.pasteText(text)
     }
 }
 

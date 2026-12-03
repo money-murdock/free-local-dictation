@@ -11,7 +11,10 @@ final class FnMonitor {
     var onEscape: (() -> Void)?
     var onLostAccess: (() -> Void)?
     var onKeyboardInput: (() -> Void)?
-    var running: Bool { tap != nil }
+    var running: Bool {
+        guard let tap else { return false }
+        return CFMachPortIsValid(tap) && CGEvent.tapIsEnabled(tap: tap)
+    }
 
     func start() -> Bool {
         stop()

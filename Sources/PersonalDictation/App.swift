@@ -39,11 +39,12 @@ import DictationCore
             MainActor.assumeIsolated { self?.refreshPermissions() }
         }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(targetActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         destinationClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { _ in
             MainActor.assumeIsolated { InsertionTarget.noteFocusChange() }
         }
-        showWindow()
+        if !CommandLine.arguments.contains("--background") { showWindow() }
     }
     func applicationWillTerminate(_ notification: Notification) {
         session += 1
@@ -63,7 +64,16 @@ import DictationCore
         }
         return .terminateLater
     }
-    @objc private func willSleep() { cancel(message: "Paused for sleep. Hold Fn when you're ready.") }
+    @objc private func willSleep() {
+        cancel(message: "Paused for sleep. Hold Fn when you're ready.")
+        monitor.stop()
+    }
+    @objc private func didWake() {
+        // A key release may occur while asleep, leaving the old gesture state stale.
+        InsertionTarget.noteFocusChange()
+        monitor.stop()
+        refreshPermissions()
+    }
     @objc private func targetActivated(_ notification: Notification) {
         guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
         // Prepare when switching apps so Chromium can build its tree before Fn is pressed.
@@ -201,6 +211,7 @@ import DictationCore
             monitor.stop()
         }
         if access && !monitor.running {
+            if phase != "idle" { cancel(message: "Keyboard monitoring recovered. Release Fn and try again.") }
             if !monitor.start() { display("Couldn't monitor Fn. Quit and reopen after enabling Accessibility."); return }
         }
         guard phase == "idle" else { return }
@@ -272,7 +283,9 @@ import DictationCore
             safetyTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    if Date().timeIntervalSince(start) > 180 {
+                    if !self.recorder.isRecording {
+                        self.cancel(message: "Microphone disconnected or stopped. Check your input device and try again.")
+                    } else if Date().timeIntervalSince(start) > 180 {
                         self.cancel(message: "Three-minute limit reached. Try shorter dictations.")
                     } else if !CGEventSource.flagsState(.hidSystemState).contains(.maskSecondaryFn) {
                         self.finishRecording()
@@ -325,9 +338,7 @@ import DictationCore
                 self.phase = "idle"
                 let insertion = destination.map { Inserter.paste(clean, target: $0, session: token, activeSession: self.session) } ?? .unsupported
                 InsertionDiagnostics.finish(insertion)
-                if insertion == .inserted, let destination {
-                    self.display("Inserted into \(destination.name)", overlay: true, briefly: true)
-                } else if insertion == .pasteSent, let destination {
+                if insertion == .pasteSent, let destination {
                     self.display("Paste sent to \(destination.name)", overlay: true, briefly: true)
                 } else {
                     let reason = insertion == .destinationChanged ? "Text field changed" : "Couldn't type into this field"

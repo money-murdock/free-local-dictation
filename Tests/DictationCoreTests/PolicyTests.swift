@@ -24,7 +24,7 @@ func XCTUnwrap<T>(_ value: T?) throws -> T { guard let value else { throw NSErro
         testChatEditorWithoutDirectAccessibilityWrite()
         testChangedDestinationReceivesNothing()
         testNonEditableDestinationReceivesNothing()
-        testUnicodeFallbackCannotSubmitMultilineText()
+        testNormalPastePreservesMultilineText()
         testExplicitReadOnlyAndDisabledFieldsAreRejected()
         testUnicodeChunksPreserveEmoji()
         testMissingFocusedFieldEnablesAccessibilityAndRetries()
@@ -36,7 +36,9 @@ func XCTUnwrap<T>(_ value: T?) throws -> T { guard let value else { throw NSErro
         testTerminalPasteHasNoSubmissionOrControlCharacters()
         testChatGPTPastePreservesParagraphs()
         testVSCodeSessionsUsePasteRatherThanDirectAccessibilityWrites()
-        print("PASS: 27 core behavior checks")
+        testChatEditorsRetainParagraphsAndFieldValidation()
+        testEditorsReceiveNormalPasteWithoutAccessibilityWrites()
+        print("PASS: 29 core behavior checks")
     }
     static func testHoldReleaseStartsAndStopsOnce() {
         var gesture = GestureState()
@@ -115,24 +117,24 @@ func XCTUnwrap<T>(_ value: T?) throws -> T { guard let value else { throw NSErro
         XCTAssertEqual(TextPolicy.cleaned("Can you send the updated invoice today?", original: "Um can you send the uh the invoice actually the updated invoice today"), "Can you send the updated invoice today?")
     }
     static func testChatEditorWithoutDirectAccessibilityWrite() {
-        let editor = EditorFixture(direct: false)
-        XCTAssertEqual(TextInsertion.insert("Hello, world!", into: editor), .inserted)
+        let editor = EditorFixture()
+        XCTAssertEqual(TextInsertion.insert("Hello, world!", into: editor), .pasteSent)
         XCTAssertEqual(editor.text, "Hello, world!")
     }
     static func testChangedDestinationReceivesNothing() {
-        let editor = EditorFixture(direct: false, current: false)
+        let editor = EditorFixture(current: false)
         XCTAssertEqual(TextInsertion.insert("Private text", into: editor), .destinationChanged)
         XCTAssertEqual(editor.text, "")
     }
     static func testNonEditableDestinationReceivesNothing() {
-        let editor = EditorFixture(direct: false, editable: false)
+        let editor = EditorFixture(editable: false)
         XCTAssertEqual(TextInsertion.insert("Hello", into: editor), .unsupported)
         XCTAssertEqual(editor.text, "")
     }
-    static func testUnicodeFallbackCannotSubmitMultilineText() {
-        let editor = EditorFixture(direct: false)
-        XCTAssertEqual(TextInsertion.insert("Hello\nworld", into: editor), .unsupported)
-        XCTAssertEqual(editor.text, "")
+    static func testNormalPastePreservesMultilineText() {
+        let editor = EditorFixture()
+        XCTAssertEqual(TextInsertion.insert("Hello\nworld", into: editor), .pasteSent)
+        XCTAssertEqual(editor.text, "Hello\nworld")
     }
     static func testExplicitReadOnlyAndDisabledFieldsAreRejected() {
         XCTAssertFalse(Editability.permitsTyping(role: "AXTextArea", enabled: false, editable: nil, readOnly: nil))
@@ -172,9 +174,9 @@ func XCTUnwrap<T>(_ value: T?) throws -> T { guard let value else { throw NSErro
         XCTAssertFalse(ApplicationPastePolicy.isCurrent(targetPID: 10, currentPID: 10, capturedActivation: 2, currentActivation: 4))
     }
     static func testAllTerminalSessionsUsePasteInsteadOfScrollbackEditing() {
-        XCTAssertTrue(ApplicationPastePolicy.prefersApplicationPaste(bundle: "com.apple.Terminal"))
-        XCTAssertTrue(ApplicationPastePolicy.prefersApplicationPaste(bundle: "com.googlecode.iterm2"))
-        XCTAssertFalse(ApplicationPastePolicy.prefersApplicationPaste(bundle: "com.apple.finder"))
+        XCTAssertTrue(ApplicationPastePolicy.usesTerminalInput(bundle: "com.apple.Terminal"))
+        XCTAssertTrue(ApplicationPastePolicy.usesTerminalInput(bundle: "com.googlecode.iterm2"))
+        XCTAssertFalse(ApplicationPastePolicy.usesTerminalInput(bundle: "com.apple.finder"))
     }
     static func testTerminalPasteHasNoSubmissionOrControlCharacters() {
         let text = ApplicationPastePolicy.prepareText("Please check\nthis\r\nfile\tthen\u{1b}stop", bundle: "com.apple.Terminal")
@@ -185,21 +187,30 @@ func XCTUnwrap<T>(_ value: T?) throws -> T { guard let value else { throw NSErro
         XCTAssertEqual(ApplicationPastePolicy.prepareText("First paragraph.\nSecond paragraph.", bundle: "com.openai.codex"), "First paragraph.\nSecond paragraph.")
     }
     static func testVSCodeSessionsUsePasteRatherThanDirectAccessibilityWrites() {
-        XCTAssertTrue(ApplicationPastePolicy.prefersApplicationPaste(bundle: "com.microsoft.VSCode"))
-        XCTAssertTrue(ApplicationPastePolicy.prefersApplicationPaste(bundle: "com.microsoft.VSCodeInsiders"))
+        XCTAssertTrue(ApplicationPastePolicy.usesTerminalInput(bundle: "com.microsoft.VSCode"))
+        XCTAssertTrue(ApplicationPastePolicy.usesTerminalInput(bundle: "com.microsoft.VSCodeInsiders"))
         XCTAssertEqual(ApplicationPastePolicy.prepareText("Please inspect\nthe failing build.", bundle: "com.microsoft.VSCode"), "Please inspect the failing build.")
+    }
+    static func testChatEditorsRetainParagraphsAndFieldValidation() {
+        for bundle in ["com.openai.codex", "com.openai.chat"] {
+            XCTAssertFalse(ApplicationPastePolicy.usesTerminalInput(bundle: bundle))
+            XCTAssertEqual(ApplicationPastePolicy.prepareText("First paragraph.\nSecond paragraph.", bundle: bundle), "First paragraph.\nSecond paragraph.")
+        }
+    }
+    static func testEditorsReceiveNormalPasteWithoutAccessibilityWrites() {
+        let editor = EditorFixture()
+        XCTAssertEqual(TextInsertion.insert("First sentence.\nSecond sentence.", into: editor), .pasteSent)
+        XCTAssertEqual(editor.text, "First sentence.\nSecond sentence.")
     }
 }
 
 final class EditorFixture: TextInsertionDestination {
     var text = ""
-    let supportsDirectWrite: Bool
     let isEditable: Bool
     let current: Bool
-    init(direct: Bool, current: Bool = true, editable: Bool = true) {
-        supportsDirectWrite = direct; self.current = current; isEditable = editable
+    init(current: Bool = true, editable: Bool = true) {
+        self.current = current; isEditable = editable
     }
     func isCurrent(checkSelection: Bool) -> Bool { current }
-    func writeDirect(_ text: String) -> Bool { self.text = text; return true }
-    func typeUnicode(_ text: String) -> Bool { self.text += text; return true }
+    func pasteText(_ text: String) -> TextInsertionResult { self.text += text; return .pasteSent }
 }

@@ -1,11 +1,12 @@
 import Foundation
 
 public enum ApplicationPastePolicy {
-    public static func prefersApplicationPaste(bundle: String?) -> Bool {
+    public static func usesTerminalInput(bundle: String?) -> Bool {
         ["com.apple.Terminal", "com.googlecode.iterm2", "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders"].contains(bundle ?? "")
     }
     public static func prepareText(_ text: String, bundle: String?) -> String {
-        guard prefersApplicationPaste(bundle: bundle) else { return text }
+        // Only terminal hosts need line/control flattening; chat editors retain paragraphs.
+        guard usesTerminalInput(bundle: bundle) else { return text }
         return text.unicodeScalars.map {
             CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) ? " " : String($0)
         }.joined()
